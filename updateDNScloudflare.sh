@@ -37,7 +37,6 @@ function f_mail () {
 }
 
 f_logging "CONFIGFILE=$CONFIGFILE"
-f_logging "AUTHKEY=$AUTHKEY"
 f_logging "DNSENTRY=$DNSENTRY"
 f_logging "AUTHEMAIL=$AUTHEMAIL"
 
@@ -109,11 +108,18 @@ f_logging "LASTPUBLICIP=$LASTPUBLICIP"
 
 # update DNS
 if [[ $LASTPUBLICIP != $PUBLICIP ]]; then
-   curl -s -o /dev/null -X PUT "https://api.cloudflare.com/client/v4/zones/$ZONEID/dns_records/$DNSID" \
+   RESPONSE=$(curl -s -m 30 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONEID/dns_records/$DNSID" \
      -H "Authorization: Bearer $AUTHKEY" \
      -H "Content-Type: application/json" \
-     --data '{"type":"A","name":"'"$DNSENTRY"'","content":"'"$PUBLICIP"'"}'
-   sed -i 's/LASTPUBLICIP.*/LASTPUBLICIP='$PUBLICIP'/' $CONFIGFILE
+     --data '{"type":"A","name":"'"$DNSENTRY"'","content":"'"$PUBLICIP"'"}')
+   # remember the new IP only if Cloudflare confirmed the change, otherwise the next run tries again
+   if [[ $(jq -r '.success' <<< "$RESPONSE" 2>/dev/null) == "true" ]]; then
+     sed -i 's/LASTPUBLICIP.*/LASTPUBLICIP='$PUBLICIP'/' $CONFIGFILE
+     f_logging "DNS updated: $DNSENTRY -> $PUBLICIP"
+   else
+     f_logging "ERROR: DNS update failed: $(jq -c '.errors' <<< "$RESPONSE" 2>/dev/null)"
+     logger -t dyndns-cloudflare "DNS update of $DNSENTRY to $PUBLICIP failed"
+   fi
 fi
 
 f_mail
